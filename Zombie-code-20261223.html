@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>界域巡禮：ATB 單選地城（單機完整循環版）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #121018;
+      color: #f4efe6;
+      font-family: "Noto Sans TC", system-ui, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px;
+      gap: 10px;
+    }
+    .topbar {
+      width: 960px;
+      max-width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #1d1926;
+      border: 2px solid #594b3b;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+    .scene-switch, .save-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+    #game-wrap {
+      width: 960px;
+      max-width: 100%;
+      border: 2px solid #6b5b45;
+      border-radius: 6px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    }
+    #ui-panel {
+      width: 960px;
+      max-width: 100%;
+      background: #1d1926;
+      border: 2px solid #594b3b;
+      border-radius: 6px;
+      padding: 12px;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 12px;
+    }
+    .box {
+      background: #14111b;
+      border: 1px solid #3f364e;
+      border-radius: 4px;
+      padding: 10px;
+    }
+    .box h3 {
+      margin: 0 0 8px 0;
+      font-size: 14px;
+      color: #e6c677;
+      display: flex;
+      justify-content: space-between;
+    }
+    .actor-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+      border-radius: 4px;
+      background: #201b2c;
+      border: 1px solid transparent;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .actor-row.selected { border-color: #e6c677; background: #2c243d; }
+    .actor-row.ready { box-shadow: inset 3px 0 0 #5be39d; }
+    .bar { width: 90px; height: 7px; background: #332c42; border-radius: 3px; overflow: hidden; }
+    .bar > i { display: block; height: 100%; background: #5be39d; }
+    .choices { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      background: #332946;
+      color: #f4efe6;
+      border: 1px solid #8a7554;
+      border-radius: 4px;
+      padding: 7px 11px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #4a3b66; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button.active-scene { border-color: #5be39d; background: #284238; }
+    #log {
+      height: 155px;
+      overflow-y: auto;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #d7d0e6;
+      white-space: pre-line;
+    }
+    .tag-ai { color: #ffbe55; font-weight: bold; }
+    .npc-summary { font-size: 13px; color: #e8dec8; margin-bottom: 8px; line-height: 1.5; }
+    .badge-lock { color: #c4a464; font-size: 12px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <strong>模式：</strong><span id="mode-label">主選單</span>
+      <span class="badge-lock" id="floor-label">｜1F 守望者迴廊</span>
+    </div>
+    <div class="scene-switch">
+      <button id="btn-scene-title" class="active-scene" onclick="switchScene('TitleScene')">主選單</button>
+      <button id="btn-scene-dungeon" onclick="switchScene('Dungeon3DScene')">偽3D地城</button>
+      <button id="btn-scene-battle" onclick="switchScene('BattleScene')">戰鬥</button>
+      <button id="btn-scene-dialogue" onclick="switchScene('DialogueScene')">對話</button>
+    </div>
+    <div class="save-bar">
+      <button onclick="saveGame()">存檔</button>
+      <button onclick="loadGame()">讀檔</button>
+      <button onclick="clearSave()">清檔</button>
+    </div>
+  </div>
+
+  <div id="game-wrap"></div>
+
+  <div id="ui-panel">
+    <div class="box">
+      <h3 id="panel-title">
+        <span>模式與操作面板</span>
+        <span id="window-status">待機中</span>
+      </h3>
+      <div id="mode-body"></div>
+      <div class="choices" id="choice-buttons"></div>
+    </div>
+    <div class="box">
+      <h3>
+        <span>冒險日誌</span>
+        <span id="version-tag">v0</span>
+      </h3>
+      <div id="log"></div>
+    </div>
+  </div>
+
+  <script>
+    const SAVE_KEY = 'shattered_realms_single_save_v1';
+
+    const sharedState = {
+      mode: 'title',
+      activeScene: 'TitleScene',
+      stateVersion: 0,
+      timeoutSec: 15,
+      floor: 1, // 1: 守望者迴廊, 2: 殘響聖殿
+      gold: 0,
+      flags: { metElder: false, gotBlessing: false, clearedF1: false, clearedF2: false },
+      logs: ['已載入單機完整循環版（含存檔、樓層推進、戰後回地城與重戰）。']
+    };
+
+    function appendLog(msg) {
+      sharedState.logs.unshift(msg);
+      if (sharedState.logs.length > 90) sharedState.logs.pop();
+    }
+
+    const FLOORS = {
+      1: {
+        name: '1F 守望者迴廊',
+        start: { x: 3, y: 3, dir: 0 },
+        map: [
+          [0, 0, 0, 0, 0, 0, 0],
+          [0, 2, 1, 1, 1, 3, 0],
+          [0, 0, 0, 1, 0, 0, 0],
+          [0, 1, 1, 1, 1, 1, 0],
+          [0, 0, 0, 0, 0, 0, 0]
+        ],
+        enemies: [
+          { id: 'e1', name: '古代石像',     hp: 180, maxHp: 180, atk: 20, speed: 11, atb: 25, style: 'golem' },
+          { id: 'e2', name: '界域史萊姆王', hp: 140, maxHp: 140, atk: 16, speed: 15, atb: 15, style: 'slime' }
+        ]
+      },
+      2: {
+        name: '2F 殘響聖殿',
+        start: { x: 1, y: 3, dir: 1 },
+        map: [
+          [0, 0, 0, 0, 0, 0, 0],
+          [0, 1, 1, 2, 1, 3, 0],
+          [0, 1, 0, 0, 0, 1, 0],
+          [0, 1, 1, 1, 1, 1, 0],
+          [0, 0, 0, 0, 0, 0, 0]
+        ],
+        enemies: [
+          { id: 'e1', name: '聖殿守護者',   hp: 250, maxHp: 250, atk: 25, speed: 13, atb: 30, style: 'golem' },
+          { id: 'e2', name: '深淵膠質領主', hp: 210, maxHp: 210, atk: 22, speed: 17, atb: 20, style: 'slime' }
+        ]
+      }
+    };
+
+    const DIALOGUE_NODES = {
+      start: {
+        speaker: '遺跡守望者・瑪爾塔',
+        text: '「界域的齒輪在深處低語……若你們要通過封鎖之門，得先答應我一件事。」',
+        choices: [
+          { id: 'ask_lore', label: '[1] 詢問破碎界域的封印由來', next: 'lore' },
+          { id: 'ask_heal', label: '[2] 請求旅途祝福（小隊恢復 HP/MP）', next: 'blessing' },
+          { id: 'leave', label: '[3] 返回偽 3D 地城', next: 'TO_DUNGEON' }
+        ]
+      },
+      lore: {
+        speaker: '遺跡守望者・瑪爾塔',
+        text: '「古王國的巡禮者曾以四枚徽章鎮壓魔像。走廊盡頭的紅光，便是看門殘響。」',
+        choices: [
+          { id: 'to_blessing', label: '[1] 聽明白了，請賜予祝福', next: 'blessing' },
+          { id: 'back_start', label: '[2] 回到上一個話題', next: 'start' }
+        ]
+      },
+      blessing: {
+        speaker: '遺跡守望者・瑪爾塔',
+        text: '「願星火照亮你們的 ATB 節奏。（小隊已恢復 35 HP / 20 MP）」',
+        effect: (battle) => {
+          if (!battle) return;
+          battle.combatants.filter(c => c.side === 'party' && c.hp > 0).forEach(p => {
+            p.hp = Math.min(p.maxHp, p.hp + 35);
+            p.mp = Math.min(p.maxMp, p.mp + 20);
+          });
+          sharedState.flags.gotBlessing = true;
+          sharedState.stateVersion += 1;
+        },
+        choices: [
+          { id: 'go_battle', label: '[1] 前往戰場迎敵', next: 'TO_BATTLE' },
+          { id: 'exit_npc', label: '[2] 返回偽 3D 地城', next: 'TO_DUNGEON' }
+        ]
+      }
+    };
+
+    function pickConservativeChoice(actor, allies, enemies) {
+      const hpRatio = actor.hp / Math.max(1, actor.maxHp);
+      if (hpRatio < 0.3) {
+        if (actor.mp >= 10) {
+          return { id: 'ai_heal_self', label: '【AI】自我治療', kind: 'heal_self', targetId: actor.id, mpCost: 10, isAi: true };
+        }
+        return { id: 'ai_defend', label: '【AI】防禦', kind: 'defend', targetId: actor.id, mpCost: 0, isAi: true };
+      }
+      const criticalAlly = allies.find(a => a.hp > 0 && a.hp / a.maxHp < 0.35);
+      if (criticalAlly && actor.mp >= 12) {
+        return { id: 'ai_heal_ally', label: `【AI】治療 ${criticalAlly.name}`, kind: 'heal_ally', targetId: criticalAlly.id, mpCost: 12, isAi: true };
+      }
+      const aliveEnemies = enemies.filter(e => e.hp > 0).sort((a, b) => a.hp - b.hp);
+      if (aliveEnemies.length > 0) {
+        return { id: 'ai_atk', label: `【AI】普攻 ${aliveEnemies[0].name}`, kind: 'attack', targetId: aliveEnemies[0].id, mpCost: 0, isAi: true };
+      }
+      return { id: 'ai_defend_fb', label: '【AI】防禦', kind: 'defend', targetId: actor.id, mpCost: 0, isAi: true };
+    }
+
+    const DIRS = [
+      { dx: 0, dy: -1, name: '北' },
+      { dx: 1, dy: 0,  name: '東' },
+      { dx: 0, dy: 1,  name: '南' },
+      { dx: -1, dy: 0, name: '西' }
+    ];
+
+    class Dungeon3DScene extends Phaser.Scene {
+      constructor() {
+        super('Dungeon3DScene');
+        this.px = 3;
+        this.py = 3;
+        this.dir = 0;
+      }
+
+      create() {
+        this.viewGfx = this.add.graphics();
+        this.hudText = this.add.text(16, 12, '', {
+          fontSize: '14px', color: '#f4efe6', backgroundColor: '#14111bcc', padding: { x: 8, y: 4 }
+        });
+        this.loadFloor(sharedState.floor, false);
+      }
+
+      loadFloor(floorNum, resetPos = true) {
+        const f = FLOORS[floorNum] || FLOORS[1];
+        sharedState.floor = FLOORS[floorNum] ? floorNum : 1;
+        if (resetPos) {
+          this.px = f.start.x;
+          this.py = f.start.y;
+          this.dir = f.start.dir;
+        }
+        this.drawPseudo3D();
+        renderUI();
+      }
+
+      tileAt(x, y) {
+        const map = (FLOORS[sharedState.floor] || FLOORS[1]).map;
+        if (y < 0 || y >= map.length || x < 0 || x >= map[0].length) return 0;
+        return map[y][x];
+      }
+
+      stepForward() {
+        const d = DIRS[this.dir];
+        const nx = this.px + d.dx;
+        const ny = this.py + d.dy;
+        const t = this.tileAt(nx, ny);
+        if (t === 0) {
+          appendLog('【地城】前方是古老石牆，無法通行。');
+          this.drawPseudo3D();
+          renderUI();
+          return;
+        }
+        this.px = nx;
+        this.py = ny;
+        sharedState.stateVersion += 1;
+        appendLog(`【地城】向${d.name}推進至 (${this.px}, ${this.py})。`);
+        if (t === 2) {
+          appendLog('【觸發】遇見遺跡守望者・瑪爾塔！');
+          this.drawPseudo3D();
+          switchScene('DialogueScene');
+          return;
+        }
+        if (t === 3) {
+          appendLog('【觸發】踏入結界，進入戰鬥！');
+          const battle = game.scene.getScene('BattleScene');
+          if (battle && battle.battleEnded) battle.setupEncounter(sharedState.floor);
+          this.drawPseudo3D();
+          switchScene('BattleScene');
+          return;
+        }
+        this.drawPseudo3D();
+        renderUI();
+      }
+
+      turnLeft() { this.dir = (this.dir + 3) % 4; this.drawPseudo3D(); renderUI(); }
+      turnRight() { this.dir = (this.dir + 1) % 4; this.drawPseudo3D(); renderUI(); }
+
+      drawPseudo3D() {
+        const g = this.viewGfx;
+        g.clear();
+        const floorCfg = FLOORS[sharedState.floor] || FLOORS[1];
+        const map = floorCfg.map;
+
+        g.fillGradientStyle(0x161220, 0x161220, 0x2a2233, 0x2a2233, 1);
+        g.fillRect(0, 0, 960, 195);
+        g.fillGradientStyle(0x231d29, 0x231d29, 0x110e16, 0x110e16, 1);
+        g.fillRect(0, 195, 960, 195);
+
+        const d = DIRS[this.dir];
+        const left = { dx: d.dy, dy: -d.dx };
+        const right = { dx: -d.dy, dy: d.dx };
+
+        const depths = [
+          { z: 3, w: 220, h: 120, shade: 0x2b2538 },
+          { z: 2, w: 420, h: 210, shade: 0x3e354f },
+          { z: 1, w: 720, h: 310, shade: 0x554969 }
+        ];
+
+        depths.forEach((layer, idx) => {
+          const cx = 480, cy = 195, hw = layer.w / 2, hh = layer.h / 2;
+          const frontTile = this.tileAt(this.px + d.dx * layer.z, this.py + d.dy * layer.z);
+          const leftTile = this.tileAt(this.px + d.dx * (layer.z - 1) + left.dx, this.py + d.dy * (layer.z - 1) + left.dy);
+          const rightTile = this.tileAt(this.px + d.dx * (layer.z - 1) + right.dx, this.py + d.dy * (layer.z - 1) + right.dy);
+
+          if (leftTile === 0) {
+            g.fillStyle(layer.shade, 0.9); g.fillRect(cx - hw - 110, cy - hh, 110, layer.h);
+            g.lineStyle(1, 0x8d7ca6, 0.35); g.strokeRect(cx - hw - 110, cy - hh, 110, layer.h);
+          }
+          if (rightTile === 0) {
+            g.fillStyle(layer.shade, 0.9); g.fillRect(cx + hw, cy - hh, 110, layer.h);
+            g.lineStyle(1, 0x8d7ca6, 0.35); g.strokeRect(cx + hw, cy - hh, 110, layer.h);
+          }
+          if (frontTile === 0) {
+            g.fillStyle(layer.shade, 1); g.fillRect(cx - hw, cy - hh, layer.w, layer.h);
+            g.lineStyle(2, 0xa896c2, 0.45); g.strokeRect(cx - hw, cy - hh, layer.w, layer.h);
+          } else if (frontTile === 2) {
+            g.fillStyle(0xf0c665, 0.95); g.fillCircle(cx, cy + 16, 24 + (3 - idx) * 14);
+          } else if (frontTile === 3) {
+            const r = 26 + (3 - idx) * 16;
+            g.fillStyle(0xd9534f, 0.95); g.fillTriangle(cx, cy - r, cx - r, cy + r, cx + r, cy + r);
+          }
+        });
+
+        g.fillStyle(0x000000, 0.16);
+        for (let y = 0; y < 390; y += 4) g.fillRect(0, y, 960, 1);
+
+        const mapX = 760, mapY = 18, cell = 24;
+        for (let y = 0; y < map.length; y++) {
+          for (let x = 0; x < map[0].length; x++) {
+            const v = map[y][x];
+            g.fillStyle(v === 0 ? 0x262033 : v === 2 ? 0xf0c665 : v === 3 ? 0xd9534f : 0x6f6385, 0.92);
+            g.fillRect(mapX + x * cell, mapY + y * cell, cell - 2, cell - 2);
+          }
+        }
+        g.fillStyle(0x5be39d, 1);
+        g.fillCircle(mapX + this.px * cell + 11, mapY + this.py * cell + 11, 7);
+
+        this.hudText.setText(`${floorCfg.name} (${this.px}, ${this.py}) 面向 ${DIRS[this.dir].name} | 金幣 ${sharedState.gold} | v${sharedState.stateVersion}`);
+      }
+    }
+
+    class TitleScene extends Phaser.Scene {
+      constructor() { super('TitleScene'); }
+      create() {
+        const g = this.add.graphics();
+        g.fillGradientStyle(0x171321, 0x2c2038, 0x100d15, 0x1d1728, 1);
+        g.fillRect(0, 0, 960, 390);
+        g.lineStyle(2, 0xc8a966, 0.75);
+        g.strokeRoundedRect(48, 34, 864, 322, 12);
+        this.add.text(480, 102, 'CHRONICLE OF SHATTERED REALMS', { fontSize: '15px', color: '#c8a966', letterSpacing: 4 }).setOrigin(0.5);
+        this.add.text(480, 152, '界域巡禮：ATB 單選地城', { fontSize: '38px', color: '#f5ebd6', fontStyle: 'bold' }).setOrigin(0.5);
+        this.add.text(480, 204, '單機完整循環版：主選單 → 偽3D地城 → 對話/ATB戰鬥 → 戰利品與存檔', { fontSize: '15px', color: '#cbbd9f' }).setOrigin(0.5);
+        this.statusBanner = this.add.text(480, 294, '選擇「單機組隊」開始，或讀取本機存檔', {
+          fontSize: '14px', color: '#8fd9b6', backgroundColor: '#14111bcc', padding: { x: 14, y: 8 }
+        }).setOrigin(0.5);
+      }
+      startSingleParty() {
+        sharedState.mode = 'single';
+        appendLog('【主選單】開始單機組隊冒險。');
+        switchScene('Dungeon3DScene');
+      }
+      previewOnlineLobby() {
+        appendLog('【主選單】連線組隊（BaaS）為 Phase 2 預留，目前已可使用完整單機循環。');
+        this.statusBanner.setText('連線組隊（BaaS）尚未啟用：目前為單機完整循環版');
+        renderUI();
+      }
+      toggleTimeout() {
+        sharedState.timeoutSec = sharedState.timeoutSec === 15 ? 8 : 15;
+        appendLog(`【設定】指令逾時秒數改為 ${sharedState.timeoutSec}s。`);
+        this.statusBanner.setText(`目前指令逾時設定：${sharedState.timeoutSec} 秒`);
+        renderUI();
+      }
+    }
+
+    class BattleScene extends Phaser.Scene {
+      constructor() {
+        super('BattleScene');
+        this.deadlineAt = null;
+        this.selectedPartyId = 'p1';
+        this.battleEnded = false;
+        this.victory = false;
+        this.partyTemplate = [
+          { id: 'p1', name: '艾爾文(騎士)', side: 'party', hp: 115, maxHp: 115, mp: 20, maxMp: 20, atk: 26, speed: 13, atb: 65, defend: false, queuedChoice: null, x: 240, y: 310 },
+          { id: 'p2', name: '莉娜(僧侶)',   side: 'party', hp: 82,  maxHp: 82,  mp: 50, maxMp: 50, atk: 14, speed: 15, atb: 50, defend: false, queuedChoice: null, x: 480, y: 310 },
+          { id: 'p3', name: '賽羅(魔導)',   side: 'party', hp: 74,  maxHp: 74,  mp: 55, maxMp: 55, atk: 30, speed: 14, atb: 40, defend: false, queuedChoice: null, x: 720, y: 310 }
+        ];
+        this.combatants = [];
+      }
+
+      create() {
+        const g = this.add.graphics();
+        g.fillGradientStyle(0x1f192d, 0x2c2138, 0x14111b, 0x191522, 1);
+        g.fillRect(0, 0, 960, 390);
+        g.lineStyle(1, 0x4c3f5e, 0.35);
+        for (let y = 210; y <= 390; y += 26) g.lineBetween(0, y, 960, y);
+
+        this.enemySprites = {};
+        this.hudText = this.add.text(16, 12, '', { fontSize: '15px', color: '#f4efe6', backgroundColor: '#14111bcc', padding: { x: 8, y: 4 } });
+        this.setupEncounter(sharedState.floor, true);
+      }
+
+      setupEncounter(floorNum, resetParty = false) {
+        const f = FLOORS[floorNum] || FLOORS[1];
+        const prevParty = resetParty ? this.partyTemplate : this.combatants.filter(c => c.side === 'party');
+        const party = (prevParty.length ? prevParty : this.partyTemplate).map((p, idx) => ({
+          ...p,
+          hp: p.hp <= 0 ? Math.floor(p.maxHp * 0.6) : p.hp,
+          atb: 45 + idx * 12,
+          defend: false,
+          queuedChoice: null
+        }));
+        const enemies = f.enemies.map((e, idx) => ({
+          ...e,
+          side: 'enemy',
+          mp: 0,
+          maxMp: 0,
+          defend: false,
+          queuedChoice: null,
+          x: idx === 0 ? 340 : 620,
+          y: 155
+        }));
+        this.combatants = [...party, ...enemies];
+        this.deadlineAt = null;
+        this.battleEnded = false;
+        this.victory = false;
+        this.rebuildEnemySprites();
+      }
+
+      rebuildEnemySprites() {
+        Object.values(this.enemySprites || {}).forEach(sp => sp.destroy());
+        this.enemySprites = {};
+        this.combatants.filter(c => c.side === 'enemy').forEach(e => {
+          this.enemySprites[e.id] = this.drawEnemy2D(e);
+        });
+      }
+
+      drawEnemy2D(enemy) {
+        const c = this.add.container(enemy.x, enemy.y);
+        const g = this.add.graphics();
+        if (enemy.style === 'slime') {
+          g.fillStyle(0x4aa3df, 1); g.fillEllipse(0, 10, 130, 95);
+          g.fillStyle(0x9bd4ff, 0.65); g.fillEllipse(-26, -12, 34, 18);
+          g.fillStyle(0x111111, 1); g.fillCircle(-22, 4, 8); g.fillCircle(22, 4, 8);
+        } else {
+          g.fillStyle(0x7c756b, 1); g.fillRoundedRect(-58, -56, 116, 124, 16);
+          g.fillStyle(0xff6b4a, 1); g.fillCircle(-20, -8, 9); g.fillCircle(20, -8, 9);
+        }
+        const label = this.add.text(0, 82, `${enemy.name} (${enemy.hp}/${enemy.maxHp})`, { fontSize: '14px', color: '#ffe6a3', align: 'center' }).setOrigin(0.5);
+        c.add([g, label]); c.label = label;
+        return c;
+      }
+
+      update(time, delta) {
+        if (sharedState.activeScene !== 'BattleScene') return;
+        const dtSec = delta / 1000, now = Date.now();
+        if (!this.battleEnded) {
+          for (const c of this.combatants) {
+            if (c.hp <= 0) continue;
+            if (c.atb < 100) c.atb = Math.min(100, c.atb + c.speed * dtSec * 1.45);
+          }
+          for (const e of this.combatants.filter(x => x.side === 'enemy' && x.hp > 0 && x.atb >= 100)) {
+            const aliveParty = this.combatants.filter(p => p.side === 'party' && p.hp > 0);
+            if (aliveParty.length > 0) {
+              const target = aliveParty[Math.floor(Math.random() * aliveParty.length)];
+              this.applyAction(e, { kind: 'attack', targetId: target.id, label: `普攻 ${target.name}`, mpCost: 0 });
+            }
+            e.atb = 0;
+          }
+          const readyParty = this.combatants.filter(p => p.side === 'party' && p.hp > 0 && p.atb >= 100);
+          if (readyParty.length > 0 && this.deadlineAt === null) {
+            this.deadlineAt = now + sharedState.timeoutSec * 1000;
+            appendLog(`開啟指令視窗（${sharedState.timeoutSec}秒）：${readyParty.map(p => p.name).join('、')} 可同時單選。`);
+          }
+          if (this.deadlineAt !== null) {
+            const allSubmitted = readyParty.every(p => p.queuedChoice !== null);
+            const timedOut = now >= this.deadlineAt;
+            if (allSubmitted || timedOut) {
+              const allies = this.combatants.filter(x => x.side === 'party');
+              const enemies = this.combatants.filter(x => x.side === 'enemy');
+              for (const p of readyParty) {
+                if (!p.queuedChoice) {
+                  p.queuedChoice = pickConservativeChoice(p, allies, enemies);
+                  appendLog(`【AI 託管】${p.name} 逾時未選 -> ${p.queuedChoice.label}`);
+                }
+              }
+              readyParty.sort((a, b) => b.speed - a.speed).forEach(p => {
+                this.applyAction(p, p.queuedChoice);
+                p.queuedChoice = null; p.atb = 0;
+              });
+              this.deadlineAt = null;
+              sharedState.stateVersion += 1;
+            }
+          }
+        }
+        this.syncVisuals(now);
+      }
+
+      applyAction(actor, choice) {
+        actor.defend = false;
+        const allies = this.combatants.filter(x => x.side === actor.side && x.hp > 0);
+        const foes = this.combatants.filter(x => x.side !== actor.side && x.hp > 0);
+        if (choice.kind === 'defend') { actor.defend = true; appendLog(`${actor.name} 防禦。`); return; }
+        if (choice.kind === 'heal_self' || choice.kind === 'heal_ally') {
+          if (actor.mp < (choice.mpCost || 0)) { actor.defend = true; appendLog(`${actor.name} MP 不足，改防禦。`); return; }
+          actor.mp -= choice.mpCost || 0;
+          const target = allies.find(a => a.id === choice.targetId) || actor;
+          target.hp = Math.min(target.maxHp, target.hp + 36);
+          appendLog(`${actor.name} 治療 ${target.name} +36 HP。`);
+          return;
+        }
+        const target = foes.find(f => f.id === choice.targetId) || foes[0];
+        if (!target) return;
+        const dmg = target.defend ? Math.max(4, Math.floor(actor.atk * 0.5)) : actor.atk;
+        target.hp = Math.max(0, target.hp - dmg);
+        appendLog(`${actor.name} ${choice.label}，造成 ${dmg} 傷害。`);
+      }
+
+      submitChoice(partyId, kind) {
+        const actor = this.combatants.find(c => c.id === partyId && c.side === 'party' && c.hp > 0 && c.atb >= 100);
+        if (!actor) return;
+        const enemies = this.combatants.filter(e => e.side === 'enemy' && e.hp > 0);
+        const allies = this.combatants.filter(p => p.side === 'party' && p.hp > 0);
+        if (kind === 'attack') {
+          const target = enemies.sort((a, b) => a.hp - b.hp)[0];
+          if (!target) return;
+          actor.queuedChoice = { kind: 'attack', targetId: target.id, label: `普攻 ${target.name}`, mpCost: 0 };
+        } else if (kind === 'heal_self') {
+          actor.queuedChoice = { kind: 'heal_self', targetId: actor.id, label: '自我治療', mpCost: 10 };
+        } else if (kind === 'heal_ally') {
+          const lowest = [...allies].sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
+          actor.queuedChoice = { kind: 'heal_ally', targetId: lowest.id, label: `治療 ${lowest.name}`, mpCost: 12 };
+        } else {
+          actor.queuedChoice = { kind: 'defend', targetId: actor.id, label: '防禦', mpCost: 0 };
+        }
+        renderUI();
+      }
+
+      returnToDungeonAfterWin() {
+        const reward = sharedState.floor * 120;
+        sharedState.gold += reward;
+        if (sharedState.floor === 1) {
+          sharedState.flags.clearedF1 = true;
+          appendLog(`★ 勝利！獲得 ${reward} 金幣，前往 2F 殘響聖殿！`);
+          game.scene.getScene('Dungeon3DScene')?.loadFloor(2, true);
+        } else {
+          sharedState.flags.clearedF2 = true;
+          appendLog(`★ 制霸 2F！獲得 ${reward} 金幣，回到 1F 守望者迴廊重整。`);
+          game.scene.getScene('Dungeon3DScene')?.loadFloor(1, true);
+        }
+        this.setupEncounter(sharedState.floor, false);
+        switchScene('Dungeon3DScene');
+      }
+
+      retryFromCamp() {
+        appendLog('【營地重整】小隊恢復 80% HP/MP，重新挑戰本層。');
+        this.combatants.filter(c => c.side === 'party').forEach(p => {
+          p.hp = Math.floor(p.maxHp * 0.8);
+          p.mp = Math.floor(p.maxMp * 0.8);
+        });
+        this.setupEncounter(sharedState.floor, false);
+        renderUI();
+      }
+
+      syncVisuals(now) {
+        const aliveEnemies = this.combatants.filter(e => e.side === 'enemy' && e.hp > 0);
+        const aliveParty = this.combatants.filter(p => p.side === 'party' && p.hp > 0);
+        if (!this.battleEnded && (aliveEnemies.length === 0 || aliveParty.length === 0)) {
+          this.battleEnded = true;
+          this.victory = aliveEnemies.length === 0;
+          this.deadlineAt = null;
+          appendLog(this.victory ? '★ 戰鬥勝利！可領取戰利品返回地城。' : '✖ 全滅！可在營地重整再戰。');
+        }
+        for (const e of this.combatants.filter(x => x.side === 'enemy')) {
+          const sp = this.enemySprites[e.id];
+          if (!sp) continue;
+          sp.setVisible(e.hp > 0);
+          sp.label.setText(`${e.name} (${e.hp}/${e.maxHp}) ATB:${Math.floor(e.atb)}%`);
+        }
+        const rem = this.deadlineAt ? Math.max(0, ((this.deadlineAt - now) / 1000).toFixed(1)) : '--';
+        this.hudText.setText(`狀態：${this.battleEnded ? (this.victory ? '勝利' : '全滅') : (this.deadlineAt ? `倒數 ${rem}s` : 'ATB 充能中')} | v${sharedState.stateVersion}`);
+        document.getElementById('window-status').textContent = this.deadlineAt ? `倒數 ${rem}s` : '充能中...';
+        renderUI();
+      }
+    }
+
+    class DialogueScene extends Phaser.Scene {
+      constructor() { super('DialogueScene'); this.currentNodeId = 'start'; }
+      create() {
+        const g = this.add.graphics();
+        g.fillGradientStyle(0x282136, 0x3b2c44, 0x17131e, 0x1e1827, 1);
+        g.fillRect(0, 0, 960, 390);
+        const portrait = this.add.container(220, 200);
+        const p = this.add.graphics();
+        p.fillStyle(0x4a395c, 1); p.fillRoundedRect(-72, -105, 144, 210, 28);
+        p.fillStyle(0xf2d1b3, 1); p.fillCircle(0, -32, 42);
+        p.fillStyle(0xd9b86c, 1); p.fillTriangle(-48, -58, 0, -125, 48, -58);
+        p.fillStyle(0x2b2133, 1); p.fillCircle(-14, -34, 5); p.fillCircle(14, -34, 5);
+        portrait.add(p);
+        const box = this.add.graphics();
+        box.fillStyle(0x1b1524, 0.92); box.lineStyle(2, 0xd4b46a, 1);
+        box.fillRoundedRect(340, 68, 580, 250, 10); box.strokeRoundedRect(340, 68, 580, 250, 10);
+        this.speakerText = this.add.text(368, 92, '', { fontSize: '20px', color: '#f0cf7d', fontStyle: 'bold' });
+        this.bodyText = this.add.text(368, 136, '', { fontSize: '18px', color: '#f4efe6', wordWrap: { width: 526 }, lineSpacing: 8 });
+        this.refreshNode();
+      }
+      refreshNode() {
+        const node = DIALOGUE_NODES[this.currentNodeId] || DIALOGUE_NODES.start;
+        this.speakerText.setText(node.speaker);
+        this.bodyText.setText(node.text);
+        sharedState.flags.metElder = true;
+      }
+      choose(choiceId) {
+        const node = DIALOGUE_NODES[this.currentNodeId] || DIALOGUE_NODES.start;
+        const choice = node.choices.find(c => c.id === choiceId);
+        if (!choice) return;
+        appendLog(`【對話單選】${choice.label}`);
+        if (typeof node.effect === 'function') node.effect(game.scene.get('BattleScene'));
+        if (choice.next === 'TO_BATTLE') { this.currentNodeId = 'start'; switchScene('BattleScene'); return; }
+        if (choice.next === 'TO_DUNGEON') { this.currentNodeId = 'start'; switchScene('Dungeon3DScene'); return; }
+        this.currentNodeId = choice.next;
+        this.refreshNode();
+        renderUI();
+      }
+    }
+
+    function saveGame() {
+      const dungeon = game.scene.getScene('Dungeon3DScene');
+      const battle = game.scene.getScene('BattleScene');
+      const dialogue = game.scene.getScene('DialogueScene');
+      const payload = {
+        savedAt: Date.now(),
+        sharedState: { ...sharedState, logs: sharedState.logs.slice(0, 30) },
+        dungeon: dungeon ? { px: dungeon.px, py: dungeon.py, dir: dungeon.dir } : null,
+        dialogueNodeId: dialogue ? dialogue.currentNodeId : 'start',
+        combatants: battle ? battle.combatants : []
+      };
+      localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+      appendLog('【存檔】已儲存至本機 localStorage。');
+      renderUI();
+    }
+
+    function loadGame() {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) { appendLog('【讀檔】找不到本機存檔。'); renderUI(); return; }
+      const data = JSON.parse(raw);
+      Object.assign(sharedState, data.sharedState || {});
+      const dungeon = game.scene.getScene('Dungeon3DScene');
+      if (dungeon && data.dungeon) {
+        dungeon.px = data.dungeon.px; dungeon.py = data.dungeon.py; dungeon.dir = data.dungeon.dir;
+        dungeon.drawPseudo3D();
+      }
+      const dialogue = game.scene.getScene('DialogueScene');
+      if (dialogue && data.dialogueNodeId) { dialogue.currentNodeId = data.dialogueNodeId; dialogue.refreshNode(); }
+      const battle = game.scene.getScene('BattleScene');
+      if (battle && Array.isArray(data.combatants) && data.combatants.length) {
+        battle.combatants = data.combatants;
+        battle.battleEnded = false;
+        battle.victory = false;
+        battle.deadlineAt = null;
+        battle.rebuildEnemySprites();
+      }
+      appendLog(`【讀檔】已還原至 v${sharedState.stateVersion}（${(FLOORS[sharedState.floor] || FLOORS[1]).name}）。`);
+      switchScene(sharedState.activeScene === 'TitleScene' ? 'Dungeon3DScene' : sharedState.activeScene);
+    }
+
+    function clearSave() {
+      localStorage.removeItem(SAVE_KEY);
+      appendLog('【清檔】已清除本機存檔。');
+      renderUI();
+    }
+
+    function switchScene(targetKey) {
+      sharedState.activeScene = targetKey;
+      const keys = ['TitleScene', 'Dungeon3DScene', 'BattleScene', 'DialogueScene'];
+      keys.forEach(k => {
+        const sc = game.scene.getScene(k);
+        if (sc) sc.scene.setVisible(k === targetKey);
+        const btn = document.getElementById('btn-scene-' + k.replace('Scene', '').toLowerCase());
+        if (btn) btn.classList.toggle('active-scene', k === targetKey);
+      });
+      if (targetKey === 'Dungeon3DScene') game.scene.getScene('Dungeon3DScene')?.drawPseudo3D();
+      if (targetKey === 'DialogueScene') game.scene.getScene('DialogueScene')?.refreshNode();
+      renderUI();
+    }
+
+    function renderUI() {
+      const dungeon = game.scene.getScene('Dungeon3DScene');
+      const battle = game.scene.getScene('BattleScene');
+      const dialogue = game.scene.getScene('DialogueScene');
+      const titleEl = document.getElementById('panel-title').firstElementChild;
+      const bodyEl = document.getElementById('mode-body');
+      const btnsEl = document.getElementById('choice-buttons');
+
+      document.getElementById('version-tag').textContent = `v${sharedState.stateVersion}`;
+      document.getElementById('mode-label').textContent = sharedState.mode === 'single' ? '單機組隊' : '主選單';
+      document.getElementById('floor-label').textContent = `｜${(FLOORS[sharedState.floor] || FLOORS[1]).name}｜金幣 ${sharedState.gold}`;
+
+      if (sharedState.activeScene === 'TitleScene') {
+        const hasSave = Boolean(localStorage.getItem(SAVE_KEY));
+        titleEl.textContent = '主選單分流';
+        document.getElementById('window-status').textContent = `逾時 ${sharedState.timeoutSec}s`;
+        bodyEl.innerHTML = `<div class="npc-summary">單機完整循環已就緒：探索 1F/2F 偽 3D 地城、觸發 NPC 祝福、ATB 同時單選戰鬥（逾時 AI 託管）與存讀檔。</div>`;
+        btnsEl.innerHTML = `
+          <button onclick="window.__title.startSingleParty()">[1] 單機組隊（開始冒險）</button>
+          <button ${!hasSave ? 'disabled' : ''} onclick="loadGame()">[2] 讀取本機存檔</button>
+          <button disabled>[3] 連線組隊（BaaS 預留）</button>
+          <button onclick="window.__title.toggleTimeout()">[4] 逾時秒數（${sharedState.timeoutSec}s）</button>
+        `;
+      } else if (sharedState.activeScene === 'Dungeon3DScene' && dungeon) {
+        titleEl.textContent = '偽 3D 點陣走廊操作';
+        document.getElementById('window-status').textContent = `面向 ${DIRS[dungeon.dir].name}`;
+        bodyEl.innerHTML = `<div class="npc-summary">座標 <strong>(${dungeon.px}, ${dungeon.py})</strong>。金格＝守望者對話、紅格＝結界戰鬥。</div>`;
+        btnsEl.innerHTML = `
+          <button onclick="window.__dungeon.turnLeft()">[←] 左轉</button>
+          <button onclick="window.__dungeon.stepForward()">[↑] 前進</button>
+          <button onclick="window.__dungeon.turnRight()">[→] 右轉</button>
+          <button onclick="switchScene('BattleScene')">直接進戰</button>
+        `;
+      } else if (sharedState.activeScene === 'DialogueScene' && dialogue) {
+        const node = DIALOGUE_NODES[dialogue.currentNodeId] || DIALOGUE_NODES.start;
+        titleEl.textContent = 'NPC 文字單選面板';
+        document.getElementById('window-status').textContent = sharedState.flags.gotBlessing ? '已領取祝福' : '對話中';
+        bodyEl.innerHTML = `<div class="npc-summary"><strong>${node.speaker}</strong>：${node.text}</div>`;
+        btnsEl.innerHTML = node.choices.map(c => `<button onclick="window.__dialogue.choose('${c.id}')">${c.label}</button>`).join('');
+      } else if (battle) {
+        titleEl.textContent = '同時下指令單選面板';
+        const party = battle.combatants.filter(c => c.side === 'party');
+        bodyEl.innerHTML = party.map(p => {
+          const ready = p.hp > 0 && p.atb >= 100;
+          const status = p.hp <= 0 ? '倒下' : (p.queuedChoice ? `已選: ${p.queuedChoice.label}` : (ready ? '可下指令' : '充能中'));
+          return `
+            <div class="actor-row ${p.id === battle.selectedPartyId ? 'selected' : ''} ${ready ? 'ready' : ''}" onclick="window.__battleSelect('${p.id}')">
+              <div><strong>${p.name}</strong> HP ${p.hp}/${p.maxHp} MP ${p.mp}/${p.maxMp}</div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <div class="bar"><i style="width:${Math.min(100, p.atb)}%"></i></div>
+                <span>${status}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        if (battle.battleEnded) {
+          btnsEl.innerHTML = battle.victory
+            ? `<button onclick="window.__battle.returnToDungeonAfterWin()">領取戰利品並推進樓層</button>`
+            : `<button onclick="window.__battle.retryFromCamp()">營地重整再戰</button><button onclick="switchScene('TitleScene')">回主選單</button>`;
+        } else {
+          const selected = party.find(p => p.id === battle.selectedPartyId) || party[0];
+          const canAct = selected && selected.hp > 0 && selected.atb >= 100 && !selected.queuedChoice;
+          btnsEl.innerHTML = `
+            <button ${!canAct ? 'disabled' : ''} onclick="window.__battle.submitChoice('${selected.id}','attack')">[1] 普攻</button>
+            <button ${!canAct || selected.mp < 10 ? 'disabled' : ''} onclick="window.__battle.submitChoice('${selected.id}','heal_self')">[2] 自補 (10MP)</button>
+            <button ${!canAct || selected.mp < 12 ? 'disabled' : ''} onclick="window.__battle.submitChoice('${selected.id}','heal_ally')">[3] 補隊友 (12MP)</button>
+            <button ${!canAct ? 'disabled' : ''} onclick="window.__battle.submitChoice('${selected.id}','defend')">[4] 防禦</button>
+          `;
+        }
+      }
+
+      document.getElementById('log').innerHTML = sharedState.logs.map(l => l.includes('【AI') ? `<span class="tag-ai">${l}</span>` : l).join('\n');
+    }
+
+    const game = new Phaser.Game({
+      type: Phaser.AUTO,
+      width: 960,
+      height: 390,
+      parent: 'game-wrap',
+      scene: [TitleScene, Dungeon3DScene, BattleScene, DialogueScene]
+    });
+
+    game.events.once('ready', () => {
+      window.__title = game.scene.getScene('TitleScene');
+      window.__dungeon = game.scene.getScene('Dungeon3DScene');
+      window.__battle = game.scene.getScene('BattleScene');
+      window.__dialogue = game.scene.getScene('DialogueScene');
+      game.scene.launch('Dungeon3DScene');
+      game.scene.launch('BattleScene');
+      game.scene.launch('DialogueScene');
+      switchScene('TitleScene');
+    });
+
+    window.__battleSelect = (id) => {
+      const battle = game.scene.getScene('BattleScene');
+      if (battle) { battle.selectedPartyId = id; renderUI(); }
+    };
+    window.switchScene = switchScene;
+    window.saveGame = saveGame;
+    window.loadGame = loadGame;
+    window.clearSave = clearSave;
+  </script>
+</body>
+</html>
